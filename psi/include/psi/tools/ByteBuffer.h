@@ -75,18 +75,35 @@ public:
     ByteBuffer(const ByteBuffer &bb);
 
     /**
+     * @brief Construct a new ByteBuffer object by taking over the memory of another one.
+     * No copy is made; @p bb is left empty (size 0, no memory).
+     *
+     * @param bb another byte buffer
+     */
+    ByteBuffer(ByteBuffer &&bb) noexcept;
+
+    /**
      * @brief Destroy the ByteBuffer object. Free's memory.
-     * 
+     *
      */
     ~ByteBuffer();
 
     /**
      * @brief Replace existing ByteBuffer object with provided ByteBuffer object.
-     * 
+     *
      * @param bb another byte buffer
      * @return ByteBuffer& reference to existing ByteBuffer object
      */
     ByteBuffer &operator=(const ByteBuffer &bb);
+
+    /**
+     * @brief Replace existing ByteBuffer object by taking over the memory of another one.
+     * No copy is made; @p bb is left empty (size 0, no memory).
+     *
+     * @param bb another byte buffer
+     * @return ByteBuffer& reference to existing ByteBuffer object
+     */
+    ByteBuffer &operator=(ByteBuffer &&bb) noexcept;
 
     /**
      * @brief Append existing ByteBuffer object by another ByteBuffer object.
@@ -237,7 +254,9 @@ public:
             return false;
         }
 
-        std::memcpy(m_buffer + m_writeIndex, data, sz);
+        if (sz) { // a buffer without memory (moved-from, size 0) has a null pointer
+            std::memcpy(m_buffer + m_writeIndex, data, sz);
+        }
         m_writeIndex += sz;
 
         return true;
@@ -284,7 +303,9 @@ public:
             return false;
         }
 
-        std::memcpy(data, m_buffer + m_readIndex, sz);
+        if (sz) {
+            std::memcpy(data, m_buffer + m_readIndex, sz);
+        }
         m_readIndex += sz;
 
         return true;

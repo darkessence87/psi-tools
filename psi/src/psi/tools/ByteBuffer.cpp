@@ -67,11 +67,25 @@ ByteBuffer::ByteBuffer(const std::string &data, bool isHex)
 
 ByteBuffer::ByteBuffer(const ByteBuffer &bb)
     : m_bufferSz(bb.m_bufferSz)
-    , m_buffer(new uint8_t[m_bufferSz]())
+    , m_buffer(new uint8_t[m_bufferSz])
     , m_readIndex(bb.m_readIndex)
     , m_writeIndex(bb.m_writeIndex)
 {
-    std::memcpy(m_buffer, bb.m_buffer, m_bufferSz);
+    if (m_bufferSz) {
+        std::memcpy(m_buffer, bb.m_buffer, m_bufferSz);
+    }
+}
+
+ByteBuffer::ByteBuffer(ByteBuffer &&bb) noexcept
+    : m_bufferSz(bb.m_bufferSz)
+    , m_buffer(bb.m_buffer)
+    , m_readIndex(bb.m_readIndex)
+    , m_writeIndex(bb.m_writeIndex)
+{
+    bb.m_bufferSz = 0;
+    bb.m_buffer = nullptr;
+    bb.m_readIndex = 0;
+    bb.m_writeIndex = 0;
 }
 
 ByteBuffer::~ByteBuffer()
@@ -88,17 +102,39 @@ ByteBuffer &ByteBuffer::operator=(const ByteBuffer &bb)
         return *this;
     }
 
-    if (m_buffer) {
+    // Same size: reuse the memory we already own.
+    if (!m_buffer || m_bufferSz != bb.m_bufferSz) {
         delete[] m_buffer;
-        m_buffer = nullptr;
+        m_bufferSz = bb.m_bufferSz;
+        m_buffer = new uint8_t[m_bufferSz];
     }
-
-    m_bufferSz = bb.size();
-    m_buffer = new uint8_t[m_bufferSz]();
-    std::memcpy(m_buffer, bb.m_buffer, m_bufferSz);
+    if (m_bufferSz) {
+        std::memcpy(m_buffer, bb.m_buffer, m_bufferSz);
+    }
 
     m_readIndex = bb.m_readIndex;
     m_writeIndex = bb.m_writeIndex;
+
+    return *this;
+}
+
+ByteBuffer &ByteBuffer::operator=(ByteBuffer &&bb) noexcept
+{
+    if (this == &bb) {
+        return *this;
+    }
+
+    delete[] m_buffer;
+
+    m_bufferSz = bb.m_bufferSz;
+    m_buffer = bb.m_buffer;
+    m_readIndex = bb.m_readIndex;
+    m_writeIndex = bb.m_writeIndex;
+
+    bb.m_bufferSz = 0;
+    bb.m_buffer = nullptr;
+    bb.m_readIndex = 0;
+    bb.m_writeIndex = 0;
 
     return *this;
 }
@@ -136,7 +172,9 @@ ByteBuffer ByteBuffer::operator+(const ByteBuffer &bb) const
 
 void ByteBuffer::clear()
 {
-    std::memset(m_buffer, 0, m_bufferSz);
+    if (m_bufferSz) {
+        std::memset(m_buffer, 0, m_bufferSz);
+    }
     reset();
 }
 
@@ -219,7 +257,9 @@ std::vector<uint8_t> ByteBuffer::asVector() const
 {
     std::vector<uint8_t> result;
     result.resize(m_bufferSz);
-    std::memcpy(&result[0], m_buffer, m_bufferSz);
+    if (m_bufferSz) {
+        std::memcpy(result.data(), m_buffer, m_bufferSz);
+    }
     return result;
 }
 
@@ -316,7 +356,9 @@ bool ByteBuffer::writeString(const std::string &data)
         return false;
     }
 
-    std::memcpy(m_buffer + m_writeIndex, &data[0], sz);
+    if (sz) {
+        std::memcpy(m_buffer + m_writeIndex, data.data(), sz);
+    }
     m_writeIndex += sz;
 
     return true;
@@ -374,7 +416,9 @@ bool ByteBuffer::readString(std::string &data, const size_t N) const
 
     data.clear();
     data.resize(sz);
-    std::memcpy(&data[0], m_buffer + m_readIndex, sz);
+    if (sz) {
+        std::memcpy(data.data(), m_buffer + m_readIndex, sz);
+    }
     m_readIndex += sz;
 
     return true;
@@ -435,7 +479,9 @@ ByteBuffer ByteBuffer::readToByteBuffer(const size_t N) const
     }
 
     uint8_t *temp = new uint8_t[sz]();
-    std::memcpy(temp, m_buffer + m_readIndex, sz);
+    if (sz) {
+        std::memcpy(temp, m_buffer + m_readIndex, sz);
+    }
     m_readIndex += sz;
 
     return ByteBuffer(std::move(*temp), sz);

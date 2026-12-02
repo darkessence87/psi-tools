@@ -3,6 +3,10 @@
 
 #include "psi/tools/ByteBuffer.h"
 
+#include <string>
+#include <utility>
+#include <vector>
+
 using namespace psi::test;
 using namespace psi::tools;
 
@@ -1059,4 +1063,94 @@ TEST(ByteBuffer_Tests, readToByteBuffer_no_size_write_overflow)
     dst.writeString("ab"); // 2 bytes written, only 1 left
 
     EXPECT_EQ(false, src.readToByteBuffer(dst));
+}
+
+TEST(ByteBuffer_Tests, move_ctor_takes_memory_and_empties_source)
+{
+    ByteBuffer src(std::string("0102030405"), true);
+    src.skipRead(2);
+    const uint8_t *memory = src.data();
+
+    ByteBuffer dst(std::move(src));
+
+    EXPECT_EQ(dst.data(), memory); // no copy: the very same memory
+    EXPECT_EQ(dst.size(), size_t(5));
+    EXPECT_EQ(dst.asHexString(), std::string("0102030405"));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::readIndex(dst), size_t(2));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::writeIndex(dst), size_t(5));
+
+    EXPECT_EQ(src.size(), size_t(0));
+    EXPECT_EQ(src.data(), nullptr);
+    EXPECT_EQ(src.length(), size_t(0));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::readIndex(src), size_t(0));
+}
+
+TEST(ByteBuffer_Tests, move_assignment_releases_old_memory_and_takes_new)
+{
+    ByteBuffer dst(std::string("aabb"), true);
+    ByteBuffer src(std::string("010203"), true);
+    const uint8_t *memory = src.data();
+
+    dst = std::move(src);
+
+    EXPECT_EQ(dst.data(), memory);
+    EXPECT_EQ(dst.asHexString(), std::string("010203"));
+    EXPECT_EQ(src.size(), size_t(0));
+    EXPECT_EQ(src.data(), nullptr);
+
+    // self move-assignment leaves the buffer intact
+    ByteBuffer &alias = dst;
+    dst = std::move(alias);
+    EXPECT_EQ(dst.asHexString(), std::string("010203"));
+}
+
+TEST(ByteBuffer_Tests, moved_from_buffer_stays_usable)
+{
+    ByteBuffer src(std::string("0102"), true);
+    ByteBuffer dst(std::move(src));
+
+    // every operation is safe on the empty, memory-less source
+    src.clear();
+    EXPECT_TRUE(src.asVector().empty());
+    EXPECT_EQ(src.asHexString(), std::string());
+    EXPECT_FALSE(src.write(uint8_t(1)));
+    EXPECT_TRUE(src.writeString(std::string()));
+    std::string s;
+    EXPECT_TRUE(src.readString(s, 0));
+    ByteBuffer copy(src);
+    EXPECT_EQ(copy.size(), size_t(0));
+
+    // and it can be reused
+    src = ByteBuffer(std::string("ff"), true);
+    EXPECT_EQ(src.asHexString(), std::string("ff"));
+}
+
+TEST(ByteBuffer_Tests, vector_of_buffers_keeps_contents_when_growing)
+{
+    std::vector<ByteBuffer> buffers;
+    for (uint8_t i = 0; i < 100; ++i) {
+        ByteBuffer b(4u);
+        b.write(uint32_t(i));
+        buffers.push_back(std::move(b));
+    }
+    for (uint8_t i = 0; i < 100; ++i) {
+        uint32_t v = 0;
+        buffers[i].resetRead();
+        EXPECT_TRUE(buffers[i].read(v));
+        EXPECT_EQ(v, uint32_t(i));
+    }
+}
+
+TEST(ByteBuffer_Tests, copy_assignment_same_size_keeps_indices_and_data)
+{
+    ByteBuffer dst(std::string("00000000"), true);
+    ByteBuffer src(std::string("0a0b0c0d"), true);
+    src.skipRead(1);
+
+    dst = src;
+
+    EXPECT_EQ(dst.asHexString(), std::string("0a0b0c0d"));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::readIndex(dst), size_t(1));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::writeIndex(dst), size_t(4));
+    EXPECT_NE(dst.data(), src.data());
 }
