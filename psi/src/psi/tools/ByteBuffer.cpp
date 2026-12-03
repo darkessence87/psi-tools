@@ -1,6 +1,7 @@
 #include "psi/tools/ByteBuffer.h"
 #include "psi/tools/Tools.h"
 
+#include <algorithm>
 #include <array>
 
 #ifdef PSI_LOGGER
@@ -30,12 +31,14 @@ ByteBuffer::ByteBuffer()
 
 ByteBuffer::ByteBuffer(size_t sz)
     : m_bufferSz(sz)
+    , m_capacity(sz)
     , m_buffer(new uint8_t[m_bufferSz]())
 {
 }
 
 ByteBuffer::ByteBuffer(uint8_t &&arr, size_t sz)
     : m_bufferSz(sz)
+    , m_capacity(sz)
     , m_buffer(&arr)
     , m_writeIndex(sz)
 {
@@ -43,6 +46,7 @@ ByteBuffer::ByteBuffer(uint8_t &&arr, size_t sz)
 
 ByteBuffer::ByteBuffer(uint8_t *arr, size_t sz)
     : m_bufferSz(sz)
+    , m_capacity(sz)
     , m_buffer(arr)
     , m_writeIndex(sz)
 {
@@ -56,6 +60,7 @@ ByteBuffer::ByteBuffer(const uint8_t *arr, size_t sz)
 
 ByteBuffer::ByteBuffer(const std::string &data, bool isHex)
     : m_bufferSz(data.size() / (isHex ? 2 : 1))
+    , m_capacity(m_bufferSz)
     , m_buffer(new uint8_t[m_bufferSz]())
 {
     if (isHex) {
@@ -67,6 +72,7 @@ ByteBuffer::ByteBuffer(const std::string &data, bool isHex)
 
 ByteBuffer::ByteBuffer(const ByteBuffer &bb)
     : m_bufferSz(bb.m_bufferSz)
+    , m_capacity(bb.m_bufferSz)
     , m_buffer(new uint8_t[m_bufferSz])
     , m_readIndex(bb.m_readIndex)
     , m_writeIndex(bb.m_writeIndex)
@@ -78,11 +84,13 @@ ByteBuffer::ByteBuffer(const ByteBuffer &bb)
 
 ByteBuffer::ByteBuffer(ByteBuffer &&bb) noexcept
     : m_bufferSz(bb.m_bufferSz)
+    , m_capacity(bb.m_capacity)
     , m_buffer(bb.m_buffer)
     , m_readIndex(bb.m_readIndex)
     , m_writeIndex(bb.m_writeIndex)
 {
     bb.m_bufferSz = 0;
+    bb.m_capacity = 0;
     bb.m_buffer = nullptr;
     bb.m_readIndex = 0;
     bb.m_writeIndex = 0;
@@ -106,6 +114,7 @@ ByteBuffer &ByteBuffer::operator=(const ByteBuffer &bb)
     if (!m_buffer || m_bufferSz != bb.m_bufferSz) {
         delete[] m_buffer;
         m_bufferSz = bb.m_bufferSz;
+        m_capacity = m_bufferSz;
         m_buffer = new uint8_t[m_bufferSz];
     }
     if (m_bufferSz) {
@@ -127,11 +136,13 @@ ByteBuffer &ByteBuffer::operator=(ByteBuffer &&bb) noexcept
     delete[] m_buffer;
 
     m_bufferSz = bb.m_bufferSz;
+    m_capacity = bb.m_capacity;
     m_buffer = bb.m_buffer;
     m_readIndex = bb.m_readIndex;
     m_writeIndex = bb.m_writeIndex;
 
     bb.m_bufferSz = 0;
+    bb.m_capacity = 0;
     bb.m_buffer = nullptr;
     bb.m_readIndex = 0;
     bb.m_writeIndex = 0;
@@ -141,20 +152,30 @@ ByteBuffer &ByteBuffer::operator=(ByteBuffer &&bb) noexcept
 
 ByteBuffer &ByteBuffer::operator+=(const ByteBuffer &bb)
 {
-    auto newBufferSz = this->m_bufferSz + bb.size();
-    auto newBuffer = new uint8_t[newBufferSz]();
+    // Appends the whole of bb (like operator+), without touching bb. It used to read bb from bb's
+    // current read position and advance it: appending the same buffer twice found nothing left to
+    // read, logged an ERROR and appended zeros.
+    const size_t appendSz = bb.m_bufferSz;
+    const size_t newBufferSz = m_bufferSz + appendSz;
 
-    if (m_buffer) {
-        std::memcpy(newBuffer, m_buffer, m_bufferSz);
-
+    if (newBufferSz > m_capacity) {
+        // Grow geometrically: a series of appends is amortized O(n) instead of a full copy each.
+        const size_t newCapacity = std::max(newBufferSz, m_capacity * 2);
+        auto *newBuffer = new uint8_t[newCapacity];
+        if (m_bufferSz) {
+            std::memcpy(newBuffer, m_buffer, m_bufferSz);
+        }
         delete[] m_buffer;
-        m_buffer = nullptr;
+        m_buffer = newBuffer;
+        m_capacity = newCapacity;
     }
 
-    m_buffer = newBuffer;
+    if (appendSz) {
+        // bb may be *this: its first m_bufferSz bytes are unchanged at this point.
+        std::memcpy(m_buffer + m_bufferSz, bb.m_buffer, appendSz);
+    }
     m_bufferSz = newBufferSz;
-
-    bb.readToByteBuffer(*this, bb.m_bufferSz);
+    m_writeIndex = newBufferSz;
 
     return *this;
 }
@@ -204,6 +225,7 @@ void ByteBuffer::resize(size_t sz)
     }
 
     m_bufferSz = sz;
+    m_capacity = sz;
     m_buffer = new uint8_t[m_bufferSz]();
 }
 

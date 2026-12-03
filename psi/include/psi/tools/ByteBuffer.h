@@ -107,7 +107,10 @@ public:
 
     /**
      * @brief Append existing ByteBuffer object by another ByteBuffer object.
-     * 
+     * The whole of @p bb (all size() bytes) is appended, whatever its read position; @p bb is not
+     * changed (it may be this buffer itself). The write index moves to the new end, the read index
+     * stays. Memory grows geometrically, so a series of appends is amortized linear.
+     *
      * @param bb another byte buffer
      * @return ByteBuffer& reference to existing ByteBuffer object
      */
@@ -499,6 +502,8 @@ public:
 
 private:
     size_t m_bufferSz = 0u;
+    /// @brief Allocated memory (>= m_bufferSz); grows geometrically only in operator+=.
+    size_t m_capacity = 0u;
     uint8_t *m_buffer = nullptr;
     mutable size_t m_readIndex = 0u;
     mutable size_t m_writeIndex = 0u;

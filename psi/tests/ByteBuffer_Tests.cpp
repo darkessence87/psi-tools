@@ -1154,3 +1154,67 @@ TEST(ByteBuffer_Tests, copy_assignment_same_size_keeps_indices_and_data)
     EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::writeIndex(dst), size_t(4));
     EXPECT_NE(dst.data(), src.data());
 }
+
+// Appending the same buffer again used to find its read position at the end, log an ERROR and
+// append zeros instead of the data.
+TEST(ByteBuffer_Tests, operator_plus_equals_same_buffer_twice)
+{
+    const ByteBuffer chunk(std::string("0a0b"), true);
+    ByteBuffer acc;
+    acc += chunk;
+    acc += chunk;
+    acc += chunk;
+
+    EXPECT_EQ(acc.size(), size_t(6));
+    EXPECT_EQ(acc.asHexString(), std::string("0a0b0a0b0a0b"));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::readIndex(const_cast<ByteBuffer &>(chunk)), size_t(0)); // untouched
+}
+
+TEST(ByteBuffer_Tests, operator_plus_equals_ignores_source_read_position)
+{
+    ByteBuffer src(std::string("010203"), true);
+    src.skipRead(2);
+    ByteBuffer dst(std::string("ff"), true);
+    dst.skipRead(1);
+
+    dst += src;
+
+    EXPECT_EQ(dst.asHexString(), std::string("ff010203"));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::readIndex(src), size_t(2));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::readIndex(dst), size_t(1));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::writeIndex(dst), size_t(4));
+    EXPECT_EQ(dst.asHexString(), (ByteBuffer(std::string("ff"), true) + ByteBuffer(std::string("010203"), true)).asHexString());
+}
+
+TEST(ByteBuffer_Tests, operator_plus_equals_self)
+{
+    ByteBuffer a(std::string("0102"), true);
+    a += a; // grows
+    EXPECT_EQ(a.asHexString(), std::string("01020102"));
+    a += a;
+    EXPECT_EQ(a.asHexString(), std::string("0102010201020102"));
+}
+
+TEST(ByteBuffer_Tests, operator_plus_equals_many_appends)
+{
+    ByteBuffer acc;
+    std::string expected;
+    for (int i = 0; i < 1000; ++i) {
+        const uint8_t v = static_cast<uint8_t>(i);
+        ByteBuffer one(1u);
+        one.write(v);
+        acc += one;
+        expected += psi::tools::to_hex_string(const_cast<uint8_t *>(&v), 1);
+    }
+    EXPECT_EQ(acc.size(), size_t(1000));
+    EXPECT_EQ(acc.length(), size_t(1000));
+    EXPECT_EQ(acc.asHexString(), expected);
+
+    // reading back works across the appended parts
+    acc.resetRead();
+    uint8_t first = 0, second = 0;
+    EXPECT_TRUE(acc.read(first));
+    EXPECT_TRUE(acc.read(second));
+    EXPECT_EQ(first, uint8_t(0));
+    EXPECT_EQ(second, uint8_t(1));
+}
