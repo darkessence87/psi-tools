@@ -145,25 +145,31 @@ public:
     static ByteBuffer hkdf256ExpandLabel(const ByteBuffer &prk, const std::string &label, const ByteBuffer &hash, size_t len);
 
     /**
-     * @brief Generate random 32 bytes length buffer.
-     * 
-     * @return ByteBuffer session key buffer
+     * @brief Generate 32 random bytes fit for a key: they come from the operating system's
+     * generator for keys.
+     *
+     * @return ByteBuffer session key buffer (size and length 32)
+     * @throws std::runtime_error if the system gives no random bytes
      */
     static ByteBuffer generateSessionKey();
 
     /**
      * @brief Generate random public/private key pair.
      * 
+     * The private key comes from the operating system's generator for keys. A buffer smaller
+     * than 32 bytes is resized to 32; the keys are written from the start of the buffers.
+     *
      * @param publicKey (out) random public key
      * @param privateKey (out) random private key
+     * @throws std::runtime_error if the system gives no random bytes
      */
     static void x25519_generate_keypair(ByteBuffer &publicKey, ByteBuffer &privateKey);
 
     /**
      * @brief Get public key from private key.
      * 
-     * @param privateKey (in) private key buffer
-     * @return ByteBuffer public key buffer
+     * @param privateKey (in) private key buffer, 32 bytes
+     * @return ByteBuffer public key buffer; empty if the key is shorter than 32 bytes
      */
     static ByteBuffer x25519_scalarmult_base(const ByteBuffer &privateKey);
 
@@ -172,7 +178,7 @@ public:
      * 
      * @param privateKey (in) private key buffer
      * @param publicKey (in) public key buffer
-     * @return ByteBuffer shared key buffer
+     * @return ByteBuffer shared key buffer; empty if a key is shorter than 32 bytes
      */
     static ByteBuffer x25519_scalarmult(const ByteBuffer &privateKey, const ByteBuffer &publicKey);
 };

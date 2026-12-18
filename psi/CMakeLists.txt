@@ -3,6 +3,7 @@ set (SOURCES
     src/psi/tools/crypt/aes.cpp
     src/psi/tools/crypt/aes_key.cpp
     src/psi/tools/crypt/base64.cpp
+    src/psi/tools/crypt/random.cpp
     src/psi/tools/crypt/sha.cpp
     src/psi/tools/crypt/x25519.cpp
     src/psi/tools/BigInteger.cpp

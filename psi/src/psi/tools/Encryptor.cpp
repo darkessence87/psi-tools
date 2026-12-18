@@ -5,6 +5,7 @@
 #include "crypt/aes.h"
 #include "crypt/aes_gcm.h"
 #include "crypt/base64.h"
+#include "crypt/random.h"
 #include "crypt/sha.h"
 #include "crypt/x25519.h"
 
@@ -98,56 +99,31 @@ ByteBuffer Encryptor::hkdf256ExpandLabel(const ByteBuffer &prk, const std::strin
 
 ByteBuffer Encryptor::generateSessionKey()
 {
-    using namespace std::chrono;
-
-    auto timePoint = high_resolution_clock::now();
-    auto inMicroSec = duration_cast<microseconds>(timePoint.time_since_epoch());
-    uint32_t rand1 = static_cast<uint32_t>(inMicroSec.count());
-    srand(rand1);
-    uint16_t rand2 = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t rand3 = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t rand4 = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t rand5 = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t rand6 = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t rand7 = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t rand8 = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t rand9 = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t randa = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t randb = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t randc = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t randd = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t rande = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t randf = static_cast<uint16_t>(rand() % 0xffff);
-    uint16_t rand0 = static_cast<uint16_t>(rand() % 0xffff);
-
+    // From the operating system's generator for keys. It used to be rand() seeded with the time:
+    // whoever knew roughly when a key was made could try every seed.
     ByteBuffer sessionKey(32u);
-    sessionKey.write(rand1);
-    sessionKey.write(rand2);
-    sessionKey.write(rand3);
-    sessionKey.write(rand4);
-    sessionKey.write(rand5);
-    sessionKey.write(rand6);
-    sessionKey.write(rand7);
-    sessionKey.write(rand8);
-    sessionKey.write(rand9);
-    sessionKey.write(randa);
-    sessionKey.write(randb);
-    sessionKey.write(randc);
-    sessionKey.write(randd);
-    sessionKey.write(rande);
-    sessionKey.write(randf);
-    sessionKey.write(rand0);
-
+    crypt::randomBytes(sessionKey.data(), 32u);
+    sessionKey.skipWrite(32u);
     return sessionKey;
 }
 
 void Encryptor::x25519_generate_keypair(ByteBuffer &publicKey, ByteBuffer &privateKey)
 {
+    // a buffer too small for a key (an empty one has no memory at all) is made 32 bytes
+    if (publicKey.size() < 32u) {
+        publicKey.resize(32u);
+    }
+    if (privateKey.size() < 32u) {
+        privateKey.resize(32u);
+    }
     crypt::x25519::generate_keypair(publicKey.data(), privateKey.data());
 }
 
 ByteBuffer Encryptor::x25519_scalarmult_base(const ByteBuffer &privateKey)
 {
+    if (privateKey.size() < 32u) {
+        return ByteBuffer(0u);
+    }
     ByteBuffer out(32u);
     crypt::x25519::scalarmult_base(out.data(), privateKey.data());
     return out;
@@ -155,6 +131,9 @@ ByteBuffer Encryptor::x25519_scalarmult_base(const ByteBuffer &privateKey)
 
 ByteBuffer Encryptor::x25519_scalarmult(const ByteBuffer &privateKey, const ByteBuffer &publicKey)
 {
+    if (privateKey.size() < 32u || publicKey.size() < 32u) {
+        return ByteBuffer(0u);
+    }
     ByteBuffer out(32u);
     crypt::x25519::scalarmult(out.data(), privateKey.data(), publicKey.data());
     return out;
