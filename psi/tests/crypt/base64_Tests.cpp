@@ -110,3 +110,59 @@ TEST(base64_Tests, EncryptDecrypt_BinaryData)
         EXPECT_EQ(a, b);
     }
 }
+
+TEST(base64_Tests, every_length_and_every_byte_survive_the_round_trip)
+{
+    for (size_t len = 0; len < 600u; ++len) {
+        ByteBuffer data(len);
+        for (size_t i = 0; i < len; ++i) {
+            data.write(uint8_t(i * 7u + len * 13u));
+        }
+
+        const ByteBuffer encoded = base64::encryptBase64(data);
+        EXPECT_EQ(encoded.size(), ((len + 2u) / 3u) * 4u);
+        EXPECT_EQ(encoded.length(), encoded.size());
+        if (!len) {
+            continue;
+        }
+
+        const ByteBuffer decoded = base64::decryptBase64(encoded);
+        EXPECT_EQ(decoded.size(), len);
+        EXPECT_EQ(decoded.length(), len);
+        EXPECT_EQ(decoded.asHexString(), data.asHexString());
+    }
+}
+
+TEST(base64_Tests, known_encodings)
+{
+    // RFC 4648, section 10
+    const auto check = [](const std::string &text, const std::string &encoded) {
+        EXPECT_EQ(base64::encryptBase64(ByteBuffer(text)).asString(), encoded);
+        if (!text.empty()) {
+            EXPECT_EQ(base64::decryptBase64(ByteBuffer(encoded)).asString(), text);
+        }
+    };
+    check("", "");
+    check("f", "Zg==");
+    check("fo", "Zm8=");
+    check("foo", "Zm9v");
+    check("foob", "Zm9vYg==");
+    check("fooba", "Zm9vYmE=");
+    check("foobar", "Zm9vYmFy");
+}
+
+TEST(base64_Tests, invalid_input_is_refused_wherever_it_is)
+{
+    const std::string valid = "Zm9vYmFyZm9vYmFyZm9vYmFy";
+    for (size_t pos = 0; pos < valid.size(); ++pos) {
+        for (const char bad : {'!', '=', ' ', '\0', char(0x80), char(0xff), '-', '_'}) {
+            std::string text = valid;
+            text[pos] = bad;
+            // '=' in the last place is a valid padding
+            const bool validPadding = bad == '=' && pos == valid.size() - 1u;
+            EXPECT_EQ(base64::decryptBase64(ByteBuffer(text)).size(), validPadding ? 17u : 0u);
+        }
+    }
+    EXPECT_EQ(base64::decryptBase64(ByteBuffer(std::string("Zm9vYg=A"))).size(), 0u);
+    EXPECT_EQ(base64::decryptBase64(ByteBuffer(std::string("===="))).size(), 0u);
+}

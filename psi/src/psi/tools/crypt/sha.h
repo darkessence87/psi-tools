@@ -20,6 +20,8 @@ public:
     static ByteBuffer hkdf256(const ByteBuffer &key, const ByteBuffer &seed, const ByteBuffer &info, size_t len);
 
 private:
+    struct Context;
+
     static const uint32_t K[64];
     static const uint32_t H[8];
     static const uint8_t INN_PAD[64];

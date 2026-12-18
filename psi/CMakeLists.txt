@@ -1,6 +1,7 @@
 set (SOURCES
     src/psi/tools/crypt/aes_gcm.cpp
     src/psi/tools/crypt/aes.cpp
+    src/psi/tools/crypt/aes_key.cpp
     src/psi/tools/crypt/base64.cpp
     src/psi/tools/crypt/sha.cpp
     src/psi/tools/crypt/x25519.cpp
@@ -30,6 +31,7 @@ psi_config_target(${target_lib})
 set(TEST_SRC
     tests/crypt/aes_gcm_Tests.cpp
     tests/crypt/aes_Tests.cpp
+    tests/crypt/aes_key_Tests.cpp
     tests/crypt/base64_Tests.cpp
     tests/crypt/sha_Tests.cpp
     tests/crypt/x25519_Tests.cpp
@@ -51,3 +53,4 @@ psi_make_examples("1_ToolsExamples" "examples/1_ToolsExamples.cpp" "${target_lib
 psi_make_examples("2_ByteBufferExamples" "examples/2_ByteBufferExamples.cpp" "${target_lib}")
 psi_make_examples("3_EncryptorExamples" "examples/3_EncryptorExamples.cpp" "${target_lib}")
 psi_make_examples("4_BigIntegerExamples" "examples/4_BigIntegerExamples.cpp" "${target_lib}")
+psi_make_examples("2_Benchmark" "examples/2_Benchmark.cpp" "${target_lib}")

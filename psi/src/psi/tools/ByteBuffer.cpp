@@ -185,9 +185,11 @@ ByteBuffer ByteBuffer::operator+(const ByteBuffer &bb) const
     this->resetRead();
     bb.resetRead();
 
-    ByteBuffer newBuffer(this->m_bufferSz + bb.size());
-    this->readToByteBuffer(newBuffer, m_bufferSz);
-    bb.readToByteBuffer(newBuffer, bb.m_bufferSz);
+    // Copied directly, not read through the read index: for a + a the second read found the index
+    // at the end, logged an ERROR and left zeros in the second half.
+    ByteBuffer newBuffer(this->m_bufferSz + bb.m_bufferSz);
+    newBuffer.writeArray(m_buffer, m_bufferSz);
+    newBuffer.writeArray(bb.m_buffer, bb.m_bufferSz);
     return newBuffer;
 }
 

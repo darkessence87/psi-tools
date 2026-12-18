@@ -1,6 +1,7 @@
 #include "psi/test/TestHelper.h"
 #include "psi/test/psi_mock.h"
 
+#include "psi/tools/crypt/cpu.h"
 #include "psi/tools/crypt/sha.h"
 
 using namespace psi::tools;
@@ -274,4 +275,69 @@ TEST(sha_Tests, performance)
             sha::encode256(data);
         },
         100000);
+}
+
+TEST(sha_Tests, encode256_of_a_message_that_leaves_no_room_for_the_length_in_its_last_block)
+{
+    // 56 bytes: the 0x80 and the 8 bytes of the length do not fit into the block, a second one is needed
+    const ByteBuffer msg(std::string("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"));
+    EXPECT_EQ(sha::encode256(msg).asHexString(), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+
+    // NIST: one million 'a' (1'000'000 % 64 == 0, many blocks)
+    const ByteBuffer million(std::string(1'000'000u, 'a'));
+    EXPECT_EQ(sha::encode256(million).asHexString(), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+
+    // every length around the block borders gives the same hash however it is computed
+    for (size_t len = 0; len < 200u; ++len) {
+        const ByteBuffer data(std::string(len, char('a' + len % 26u)));
+        const ByteBuffer padded = sha::padMessage(data);
+        EXPECT_EQ(padded.size() % 64u, 0u);
+        EXPECT_TRUE(padded.size() >= len + 9u);
+        uint64_t bits = 0;
+        for (size_t i = 0; i < 8u; ++i) {
+            bits = (bits << 8) | padded.at(padded.size() - 8u + i);
+        }
+        EXPECT_EQ(bits, uint64_t(len) * 8u);
+    }
+}
+
+TEST(sha_Tests, processor_instructions_and_portable_code_give_the_same_hash)
+{
+    const auto saved = cpu::features();
+    for (size_t len = 0; len < 300u; ++len) {
+        std::string text(len, ' ');
+        for (size_t i = 0; i < len; ++i) {
+            text[i] = char(i * 31u + len);
+        }
+        const ByteBuffer data(text);
+        const ByteBuffer key(std::string(len % 100u, char('k' + len % 7u)));
+
+        cpu::mutableFeatures() = saved;
+        const auto hash = sha::encode256(data).asHexString();
+        const auto mac = sha::hmac256(key, data).asHexString();
+
+        cpu::mutableFeatures() = {};
+        EXPECT_EQ(sha::encode256(data).asHexString(), hash);
+        EXPECT_EQ(sha::hmac256(key, data).asHexString(), mac);
+
+        // the definition of HMAC, by concatenation
+        ByteBuffer paddedKey(64u);
+        if (key.size() > 64u) {
+            const auto keyHash = sha::encode256(key);
+            paddedKey.writeArray(keyHash.data(), keyHash.size());
+        } else {
+            paddedKey.writeArray(key.data(), key.size());
+        }
+        ByteBuffer inner(64u + data.size());
+        ByteBuffer outer(64u + 32u);
+        for (size_t i = 0; i < 64u; ++i) {
+            inner.write(uint8_t(paddedKey.at(i) ^ 0x36));
+            outer.write(uint8_t(paddedKey.at(i) ^ 0x5c));
+        }
+        inner.writeArray(data.data(), data.size());
+        const auto innerHash = sha::encode256(inner);
+        outer.writeArray(innerHash.data(), innerHash.size());
+        EXPECT_EQ(sha::encode256(outer).asHexString(), mac);
+    }
+    cpu::mutableFeatures() = saved;
 }

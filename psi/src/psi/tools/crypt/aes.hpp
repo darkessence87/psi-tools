@@ -4,6 +4,7 @@
  */
 
 #include "aes.h"
+#include "aes_key.h"
 
 #ifdef PSI_LOGGER
 #include "psi/logger/Logger.h"
@@ -61,8 +62,7 @@ ByteBuffer aes::encryptAes_impl(const uint8_t *in, size_t dataLen, const ByteBuf
     const uint8_t extraBytes = dataLen % 16u;
     ByteBuffer result(extraBytes == 0 ? dataLen : (dataLen + 16u - extraBytes + 1));
 
-    aes::SubKeys<Nr + 1u> m_subKeys;
-    generateSubKeys_impl<Nk, Nr>(key.data(), m_subKeys);
+    const AesKey aesKey(key.data(), key.size());
 
     auto *out = result.data();
 
@@ -70,29 +70,15 @@ ByteBuffer aes::encryptAes_impl(const uint8_t *in, size_t dataLen, const ByteBuf
 
     // main cycles
     for (size_t cycleN = 0; cycleN < cycles; ++cycleN) {
-        DataBlock16 block;
-        writeBlock(in + cycleN * 16u, 16u, block);
-        applySubKey(m_subKeys[0], block);
-        for (uint8_t round = 1; round < Nr; ++round) {
-            doRoundKeyEncode(m_subKeys[round], block);
-        }
-        doRoundKeyEncode(m_subKeys[Nr], block, true);
-        readBlock(block, out + cycleN * 16u, 16u);
+        aesKey.encryptBlock(in + cycleN * 16u, out + cycleN * 16u);
     }
     // additional cycle
     if (extraBytes) {
         uint8_t lastChunk[16u] = {'\0'};
         std::memcpy(lastChunk, in + cycles * 16u, extraBytes);
 
-        DataBlock16 block;
-        writeBlock(lastChunk, 16u, block);
-        applySubKey(m_subKeys[0], block);
-        for (uint8_t round = 1; round < Nr; ++round) {
-            doRoundKeyEncode(m_subKeys[round], block);
-        }
-        doRoundKeyEncode(m_subKeys[Nr], block, true);
-        readBlock(block, out + cycles * 16u, 16u);
-        std::memset(out + (cycles + 1) * 16u, uint8_t(extraBytes), 1);
+        aesKey.encryptBlock(lastChunk, out + cycles * 16u);
+        out[(cycles + 1) * 16u] = extraBytes;
     }
 
     return result;
@@ -117,8 +103,7 @@ ByteBuffer aes::decryptAes_impl(const uint8_t *in, size_t dataLen, const ByteBuf
     const size_t resultLen = lenOffset ? dataLen - 1 - 16u + extraBytes : dataLen;
     ByteBuffer result(resultLen);
 
-    aes::SubKeys<Nr + 1u> m_subKeys;
-    generateSubKeys_impl<Nk, Nr>(key.data(), m_subKeys);
+    const AesKey aesKey(key.data(), key.size(), true);
 
     auto out = result.data();
 
@@ -126,28 +111,13 @@ ByteBuffer aes::decryptAes_impl(const uint8_t *in, size_t dataLen, const ByteBuf
 
     // main cycles
     for (size_t cycleN = 0; cycleN < cycles; ++cycleN) {
-        DataBlock16 block;
-        writeBlock(in + cycleN * 16u, 16u, block);
-        applySubKey(m_subKeys[Nr], block);
-        for (uint8_t round = Nr - 1; round > 0; --round) {
-            doRoundKeyDecode(m_subKeys[round], block);
-        }
-        doRoundKeyDecode(m_subKeys[0], block, true);
-        readBlock(block, out + cycleN * 16u, 16u);
+        aesKey.decryptBlock(in + cycleN * 16u, out + cycleN * 16u);
     }
     // additional cycle
     if (extraBytes) {
-        uint8_t lastChunk[16u] = {'\0'};
-        std::memcpy(lastChunk, in + dataLen - 1 - 16u, 16u);
-
-        DataBlock16 block;
-        writeBlock(lastChunk, 16u, block);
-        applySubKey(m_subKeys[Nr], block);
-        for (uint8_t round = Nr - 1; round > 0; --round) {
-            doRoundKeyDecode(m_subKeys[round], block);
-        }
-        doRoundKeyDecode(m_subKeys[0], block, true);
-        readBlock(block, out + cycles * 16u, extraBytes);
+        uint8_t lastChunk[16u];
+        aesKey.decryptBlock(in + dataLen - 1 - 16u, lastChunk);
+        std::memcpy(out + cycles * 16u, lastChunk, extraBytes);
     }
 
     return result;

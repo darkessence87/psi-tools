@@ -1218,3 +1218,12 @@ TEST(ByteBuffer_Tests, operator_plus_equals_many_appends)
     EXPECT_EQ(first, uint8_t(0));
     EXPECT_EQ(second, uint8_t(1));
 }
+
+TEST(ByteBuffer_Tests, operator_plus_of_a_buffer_with_itself)
+{
+    const ByteBuffer a(std::string("abcdef"));
+    const ByteBuffer sum = a + a;
+    EXPECT_EQ(sum.size(), 12u);
+    EXPECT_EQ(sum.length(), 12u);
+    EXPECT_EQ(sum.asString(), "abcdefabcdef");
+}
