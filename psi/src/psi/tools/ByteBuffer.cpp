@@ -112,10 +112,12 @@ ByteBuffer &ByteBuffer::operator=(const ByteBuffer &bb)
 
     // Same size: reuse the memory we already own.
     if (!m_buffer || m_bufferSz != bb.m_bufferSz) {
+        // New memory first: if it cannot be given, this buffer stays as it was.
+        auto *newBuffer = new uint8_t[bb.m_bufferSz];
         delete[] m_buffer;
+        m_buffer = newBuffer;
         m_bufferSz = bb.m_bufferSz;
         m_capacity = m_bufferSz;
-        m_buffer = new uint8_t[m_bufferSz];
     }
     if (m_bufferSz) {
         std::memcpy(m_buffer, bb.m_buffer, m_bufferSz);
@@ -219,21 +221,18 @@ void ByteBuffer::resetWrite() const
 
 void ByteBuffer::resize(size_t sz)
 {
-    reset();
-
-    if (m_buffer) {
-        delete[] m_buffer;
-        m_buffer = nullptr;
-    }
-
+    // New memory first: if it cannot be given, this buffer stays as it was.
+    auto *newBuffer = new uint8_t[sz]();
+    delete[] m_buffer;
+    m_buffer = newBuffer;
     m_bufferSz = sz;
     m_capacity = sz;
-    m_buffer = new uint8_t[m_bufferSz]();
+    reset();
 }
 
 bool ByteBuffer::skipRead(const size_t N) const
 {
-    if (m_readIndex + N > m_bufferSz) {
+    if (!fits(m_readIndex, N)) {
         LOG_ERROR("Data (size: " << N << ") cannot be skipped. " << (m_bufferSz - m_readIndex)
                                  << " bytes left to reach the end.");
         return false;
@@ -245,7 +244,7 @@ bool ByteBuffer::skipRead(const size_t N) const
 
 bool ByteBuffer::skipWrite(const size_t N) const
 {
-    if (m_writeIndex + N > m_bufferSz) {
+    if (!fits(m_writeIndex, N)) {
         LOG_ERROR("Data (size: " << N << ") cannot be skipped. " << (m_bufferSz - m_writeIndex)
                                  << " bytes left to reach the end.");
         return false;
@@ -368,13 +367,13 @@ size_t ByteBuffer::length() const
 
 size_t ByteBuffer::remainingLength() const
 {
-    return m_writeIndex - m_readIndex;
+    return m_writeIndex > m_readIndex ? m_writeIndex - m_readIndex : 0;
 }
 
 bool ByteBuffer::writeString(const std::string &data)
 {
     const auto sz = data.size();
-    if (m_writeIndex + sz > m_bufferSz) {
+    if (!fits(m_writeIndex, sz)) {
         LOG_ERROR("Data (size: " << sz << ") cannot be written to buffer. " << (m_bufferSz - m_writeIndex)
                                  << " free bytes left. Cannot write!");
         return false;
@@ -397,7 +396,7 @@ bool ByteBuffer::writeHexString(const std::string &data)
     }
 
     const auto sz = input_sz / 2;
-    if (m_writeIndex + sz > m_bufferSz) {
+    if (!fits(m_writeIndex, sz)) {
         LOG_ERROR("Data (size: " << sz << ") cannot be written to buffer. " << (m_bufferSz - m_writeIndex)
                                  << " free bytes left. Cannot write!");
         return false;
@@ -420,6 +419,16 @@ bool ByteBuffer::writeHexString(const std::string &data)
         return lut;
     }();
 
+    // Checked before the first byte is written: a wrong symbol used to give 0xff bytes and 'true'.
+    uint8_t wrong = 0;
+    for (const char c : data) {
+        wrong |= s_stoul_lookup_table[static_cast<uint8_t>(c)];
+    }
+    if (wrong & 0xf0) {
+        LOG_ERROR("Incorrect hex string, there is a symbol that is no hex digit, data:" << data);
+        return false;
+    }
+
     for (size_t i = 0; i < input_sz; i += 2) {
         const uint8_t hi = s_stoul_lookup_table[static_cast<uint8_t>(data[i])];
         const uint8_t lo = s_stoul_lookup_table[static_cast<uint8_t>(data[i + 1])];
@@ -432,7 +441,7 @@ bool ByteBuffer::writeHexString(const std::string &data)
 bool ByteBuffer::readString(std::string &data, const size_t N) const
 {
     const auto sz = N;
-    if (m_readIndex + sz > m_bufferSz) {
+    if (!fits(m_readIndex, sz)) {
         LOG_ERROR("Data (size: " << sz << ") cannot be read. " << (m_bufferSz - m_readIndex)
                                  << " bytes left to reach the end.");
         return false;
@@ -462,9 +471,12 @@ bool ByteBuffer::readLine(std::string &data, const uint8_t *delimiters, size_t N
     data.clear();
     data.reserve(BLOCK_SZ);
 
-    uint8_t b = 0;
+    // Only the written bytes: the rest of the memory is no data. It used to be read up to size(),
+    // so a half-filled buffer gave its unused zeros as a line.
+    const size_t end = std::min(m_writeIndex, m_bufferSz);
     size_t trailedDelimiters = 0;
-    while (read(b)) {
+    while (m_readIndex < end) {
+        const uint8_t b = m_buffer[m_readIndex++];
         bool isDelimiter = false;
         for (uint8_t k = 0; k < N; ++k) {
             if (delimiters[k] == b) {
@@ -496,7 +508,7 @@ bool ByteBuffer::readLine(std::string &data, const uint8_t *delimiters, size_t N
 ByteBuffer ByteBuffer::readToByteBuffer(const size_t N) const
 {
     const auto sz = N;
-    if (m_readIndex + sz > m_bufferSz) {
+    if (!fits(m_readIndex, sz)) {
         LOG_ERROR("Data (size: " << sz << ") cannot be read. " << (m_bufferSz - m_readIndex)
                                  << " bytes left to reach the end.");
         return ByteBuffer(0u);
@@ -514,13 +526,13 @@ ByteBuffer ByteBuffer::readToByteBuffer(const size_t N) const
 bool ByteBuffer::readToByteBuffer(ByteBuffer &buffer, const size_t N) const
 {
     const auto sz = N;
-    if (m_readIndex + sz > m_bufferSz) {
+    if (!fits(m_readIndex, sz)) {
         LOG_ERROR("Data (size: " << sz << ") cannot be read. " << (m_bufferSz - m_readIndex)
                                  << " bytes left to reach the end.");
         return false;
     }
 
-    if (buffer.m_writeIndex + sz > buffer.m_bufferSz) {
+    if (!buffer.fits(buffer.m_writeIndex, sz)) {
         LOG_ERROR("Data (size: " << sz << ") cannot be written. " << (buffer.m_bufferSz - buffer.m_writeIndex)
                                  << " bytes left to reach the end.");
         return false;
@@ -534,14 +546,14 @@ bool ByteBuffer::readToByteBuffer(ByteBuffer &buffer, const size_t N) const
 
 bool ByteBuffer::readToByteBuffer(ByteBuffer &buffer) const
 {
-    const auto sz = length();
-    if (m_readIndex + sz > m_bufferSz) {
+    const auto sz = remainingLength();
+    if (!fits(m_readIndex, sz)) {
         LOG_ERROR("Data (size: " << sz << ") cannot be read. " << (m_bufferSz - m_readIndex)
                                  << " bytes left to reach the end.");
         return false;
     }
 
-    if (buffer.m_writeIndex + sz > buffer.m_bufferSz) {
+    if (!buffer.fits(buffer.m_writeIndex, sz)) {
         LOG_ERROR("Data (size: " << sz << ") cannot be written. " << (buffer.m_bufferSz - buffer.m_writeIndex)
                                  << " bytes left to reach the end.");
         return false;

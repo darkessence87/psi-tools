@@ -1227,3 +1227,108 @@ TEST(ByteBuffer_Tests, operator_plus_of_a_buffer_with_itself)
     EXPECT_EQ(sum.length(), 12u);
     EXPECT_EQ(sum.asString(), "abcdefabcdef");
 }
+
+// A buffer that is only partly written is the usual receive buffer. readLine used to go on into the
+// unused zeros and give them as a line.
+TEST(ByteBuffer_Tests, readLine_reads_only_written_bytes)
+{
+    ByteBuffer data(100u);
+    data.writeString("abc\ndef");
+
+    std::vector<std::string> lines;
+    std::string line;
+    size_t rounds = 0;
+    while ((data.readLine(line) || !line.empty()) && rounds < 10) {
+        lines.emplace_back(line);
+        ++rounds;
+    }
+
+    EXPECT_EQ(lines, (std::vector<std::string> {"abc", "def"}));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::readIndex(data), size_t(7));
+    EXPECT_EQ(data.remainingLength(), size_t(0));
+}
+
+TEST(ByteBuffer_Tests, remainingLength_is_zero_when_read_index_is_past_written_bytes)
+{
+    ByteBuffer data(10u);
+    data.writeString("abc");
+    EXPECT_TRUE(data.skipRead(5));
+    EXPECT_EQ(data.remainingLength(), size_t(0)); // was 2^64 - 2
+}
+
+// The checks were "index + size > bufferSize": with a huge size the sum wrapped around and passed.
+TEST(ByteBuffer_Tests, huge_sizes_are_refused)
+{
+    const size_t huge = static_cast<size_t>(-1);
+
+    ByteBuffer data(10u);
+    data.writeString("0123");
+    EXPECT_TRUE(data.skipRead(4));
+
+    EXPECT_FALSE(data.skipRead(huge - 1));
+    EXPECT_FALSE(data.skipWrite(huge - 1));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::readIndex(data), size_t(4));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::writeIndex(data), size_t(4));
+
+    std::string s;
+    EXPECT_FALSE(data.readString(s, huge - 1));
+    uint8_t bytes[1] = {};
+    EXPECT_FALSE(data.readBytes(bytes, huge - 1));
+    EXPECT_EQ(data.readToByteBuffer(huge - 1).size(), size_t(0));
+    ByteBuffer target(10u);
+    EXPECT_FALSE(data.readToByteBuffer(target, huge - 1));
+
+    // sizeof(uint64_t) * N wraps around to 0
+    const uint64_t values[1] = {1};
+    EXPECT_FALSE(data.writeArray(values, huge / 8 + 1));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::writeIndex(data), size_t(4));
+}
+
+TEST(ByteBuffer_Tests, readToByteBuffer_all_takes_what_is_left_to_read)
+{
+    ByteBuffer src("0123456789");
+    EXPECT_TRUE(src.skipRead(1));
+    ByteBuffer dst(20u);
+
+    EXPECT_TRUE(src.readToByteBuffer(dst)); // was refused after any read
+    EXPECT_EQ(dst.length(), size_t(9));
+    EXPECT_EQ(dst.asString(), "123456789");
+    EXPECT_EQ(src.remainingLength(), size_t(0));
+
+    // nothing was read yet: the whole buffer, as before
+    ByteBuffer whole("abc");
+    ByteBuffer dst2(3u);
+    EXPECT_TRUE(whole.readToByteBuffer(dst2));
+    EXPECT_EQ(dst2.asString(), "abc");
+}
+
+TEST(ByteBuffer_Tests, writeHexString_refuses_symbols_that_are_no_hex_digits)
+{
+    ByteBuffer data(4u);
+    EXPECT_TRUE(data.writeHexString("0a"));
+
+    EXPECT_FALSE(data.writeHexString("zz0g")); // was true, with ff ff written
+    EXPECT_FALSE(data.writeHexString("0b0x"));
+    EXPECT_FALSE(data.writeHexString(" 1"));
+    EXPECT_EQ(data.length(), size_t(1));
+    EXPECT_EQ(data.asHexString(), "0a000000"); // nothing was written
+
+    EXPECT_TRUE(data.writeHexString("AbCdEf"));
+    EXPECT_EQ(data.asHexString(), "0aabcdef");
+}
+
+TEST(ByteBuffer_Tests, resize_gives_zeroed_memory_and_resets_indices)
+{
+    ByteBuffer data("abcd");
+    EXPECT_TRUE(data.skipRead(2));
+
+    data.resize(8u);
+    EXPECT_EQ(data.size(), size_t(8));
+    EXPECT_EQ(data.asHexString(), "0000000000000000");
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::readIndex(data), size_t(0));
+    EXPECT_EQ(ByteBuffer::ByteBuffer_Tests::writeIndex(data), size_t(0));
+
+    data.resize(0u);
+    EXPECT_EQ(data.size(), size_t(0));
+    EXPECT_FALSE(data.write(uint8_t(1)));
+}

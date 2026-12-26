@@ -193,3 +193,15 @@ TEST(HttpParserTests, parseHttpFragment_non_hex_size_line)
     HttpParser::parseHttpFragment(fragment, remainingSz, data);
     EXPECT_EQ(std::string{"tExt\r\n"}, data.str());
 }
+
+// A receive buffer larger than the data in it: the parser used to read the unused zeros as a line
+// and then never returned.
+TEST(HttpParserTests, parseHttpFragment_partly_filled_buffer)
+{
+    ByteBuffer fragment(4096u);
+    fragment.writeString("5\r\nhello\r\n0\r\n");
+    size_t remainingSz = HttpParser::MAX_MSG_LENGTH;
+    std::ostringstream data;
+    EXPECT_TRUE(HttpParser::parseHttpFragment(fragment, remainingSz, data));
+    EXPECT_EQ(std::string {"hello"}, data.str());
+}

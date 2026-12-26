@@ -4,6 +4,7 @@
 #include <cstring>
 #include <stdint.h>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "psi/tools/Tools.h"
@@ -153,8 +154,8 @@ public:
     void resetWrite() const;
 
     /**
-     * @brief Resize the buffer to exactly @p sz bytes.
-     * Existing data within the new size is preserved. Read and write indices are clamped to the new size.
+     * @brief Give the buffer new memory of exactly @p sz bytes, filled with zeros.
+     * The data written before is not kept; read and write indices are set to 0.
      * 
      * @param sz new size in bytes
      */
@@ -171,8 +172,9 @@ public:
     template <typename T>
     bool write(const T &data)
     {
+        static_assert(std::is_trivially_copyable_v<T>, "ByteBuffer copies the bytes of T: T must be trivially copyable");
         const auto sz = sizeof(T);
-        if (m_writeIndex + sz > m_bufferSz) {
+        if (!fits(m_writeIndex, sz)) {
             //LOG_ERROR("Data (size: " << sz << ") cannot be written to buffer. " << (m_bufferSz - m_writeIndex) << " free bytes left. Cannot write!");
             return false;
         }
@@ -208,8 +210,9 @@ public:
     template <typename T>
     bool read(T &data) const
     {
+        static_assert(std::is_trivially_copyable_v<T>, "ByteBuffer copies the bytes of T: T must be trivially copyable");
         const auto sz = sizeof(T);
-        if (m_readIndex + sz > m_bufferSz) {
+        if (!fits(m_readIndex, sz)) {
             //LOG_ERROR("Data (size: " << sz << ") cannot be read. " << (m_bufferSz - m_readIndex) << " bytes left to reach the end.");
             return false;
         }
@@ -251,12 +254,14 @@ public:
     template <typename T>
     bool writeArray(const T *data, const size_t N)
     {
-        const auto sz = sizeof(T) * N;
-        if (m_writeIndex + sz > m_bufferSz) {
+        static_assert(std::is_trivially_copyable_v<T>, "ByteBuffer copies the bytes of T: T must be trivially copyable");
+        // N is checked before the multiplication: sizeof(T) * N may wrap around.
+        if (m_writeIndex > m_bufferSz || N > (m_bufferSz - m_writeIndex) / sizeof(T)) {
             //LOG_ERROR("Data (size: " << sz << ") cannot be written to buffer. " << (m_bufferSz - m_writeIndex) << " free bytes left. Cannot write!");
             return false;
         }
 
+        const auto sz = sizeof(T) * N;
         if (sz) { // a buffer without memory (moved-from, size 0) has a null pointer
             std::memcpy(m_buffer + m_writeIndex, data, sz);
         }
@@ -277,8 +282,9 @@ public:
     template <typename T, size_t N>
     bool readArray(T (&data)[N]) const
     {
+        static_assert(std::is_trivially_copyable_v<T>, "ByteBuffer copies the bytes of T: T must be trivially copyable");
         const auto sz = sizeof(T) * N;
-        if (m_readIndex + sz > m_bufferSz) {
+        if (!fits(m_readIndex, sz)) {
             //LOG_ERROR("Data (size: " << sz << ") cannot be read. " << (m_bufferSz - m_readIndex) << " bytes left to reach the end.");
             return false;
         }
@@ -301,7 +307,7 @@ public:
     template <typename T>
     bool readBytes(T *data, const size_t sz) const
     {
-        if (m_readIndex + sz > m_bufferSz) {
+        if (!fits(m_readIndex, sz)) {
             //LOG_ERROR("Data (size: " << sz << ") cannot be read. " << (m_bufferSz - m_readIndex) << " bytes left to reach the end.");
             return false;
         }
@@ -325,6 +331,7 @@ public:
 
     /**
      * @brief Write string data represented as hex into ByteBuffer.
+     * A string of odd length or with a symbol that is no hex digit is refused; nothing is written then.
      * 
      * @param data string data in hex format, for instance "0104fdae00a0"
      * @return true if operation is successful, writeIndex is increased by half length of string
@@ -344,6 +351,7 @@ public:
 
     /**
      * @brief Read string data from ByteBuffer until any of delimiters is met.
+     * Only the written bytes are read (up to length()), not the unused rest of the memory.
      * 
      * @param data reference to string data
      * @param delimiters list of delimiters. Default: {0x0a, 0x0d, 0x17}
@@ -372,7 +380,7 @@ public:
     bool readToByteBuffer(ByteBuffer &buffer, const size_t N) const;
 
     /**
-     * @brief Read all bytes to existing ByteBuffer.
+     * @brief Read all bytes left to read (remainingLength()) to existing ByteBuffer.
      * 
      * @param buffer target buffer
      * @return true if operation is successful, readIndex is increased by length of string
@@ -469,6 +477,7 @@ public:
     template <typename T, size_t N>
     std::array<T, N> asArray() const
     {
+        static_assert(std::is_trivially_copyable_v<T>, "ByteBuffer copies the bytes of T: T must be trivially copyable");
         std::array<T, N> data = {};
         readBytes(data.data(), sizeof(T) * N);
         return data;
@@ -493,6 +502,7 @@ public:
     /**
      * @brief Return remaining length of data of ByteBuffer.
      * Remaining length: number of bytes can be read from buffer.
+     * 0 if the read index is already past the written bytes.
      * 
      * @return size_t number of bytes can be read from buffer
      */
@@ -501,6 +511,12 @@ public:
     struct ByteBuffer_Tests;
 
 private:
+    /// @brief True if sz bytes starting at index are inside the buffer. Written without a sum, which may wrap around.
+    bool fits(size_t index, size_t sz) const
+    {
+        return index <= m_bufferSz && sz <= m_bufferSz - index;
+    }
+
     size_t m_bufferSz = 0u;
     /// @brief Allocated memory (>= m_bufferSz); grows geometrically only in operator+=.
     size_t m_capacity = 0u;
